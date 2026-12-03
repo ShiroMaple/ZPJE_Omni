@@ -2,6 +2,13 @@
 
 This file records substantive progress in reverse-chronological order — newest entry at the top, right below this line. Keep each entry short — summary and pointer only; conclusions settle into `cairn/<topic>.md`.
 
+## 2026-12-03 · 同域 SSO 升级 RS256 非对称公钥验签与应用级 Cookie 开关
+- **RS256 非对称签名与公钥发布**：新增 `lib/jwt.ts`、`app/.well-known/jwks.json/route.ts` 与 `app/api/sso/public-key/route.ts`，全面替代旧 HS256 共享密钥。
+- **OA Ticket Host-Only 隔离**：将致远 OA `ticket` 从共享 `.izpje.com` JWT 剥离至仅限门户可读的 Host-Only HttpOnly Cookie `omni_oa_ticket`，登出接口优先消费该 Cookie 通知 OA `logoutNotify`。
+- **应用级 SSO 开关与实时跳转网关**：`App` 模型新增 `ssoEnabled`（默认 `false`），管理后台增设表单开关与列表标签；新增 `/api/sso/launch?appId=...` 在跳转前实时校验 RBAC 权限并刷新 `token` 的 `aud` 白名单。
+- **接入模板与文档**：升级 `docs/child-app-middleware-template.ts`，新增密钥生成脚本 `scripts/generate_jwt_keys.ts`、接入指南 `docs/018_same_domain_rs256_sso_guide.md` 与离线单元测试 `tests/jwt.test.ts`、`tests/sso.test.ts`。
+- 详见主题笔记：`cairn/same_domain_rs256_sso.md`。
+
 ## 2026-08-21 · 应用卡片副标题扩展、慢速柔和呼吸绿点、部门标签内嵌与精炼底部
 - **慢速柔和呼吸绿点**：在 `globals.css` 中引入 `@keyframes softBreath`（3.5s 柔和周期，微发光平滑渐变，无频闪），完全替代原先的快速脉冲/扩散效果。
 - **部门标签紧随 Logo**：顶部左侧统一采用 `[ 44x44px 渐变图标 ]` + `[ 部门描边胶囊标签 ]` 并排布局，横向紧凑，释放卡片纵向空间。
