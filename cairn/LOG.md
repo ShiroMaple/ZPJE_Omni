@@ -7,6 +7,7 @@ This file records substantive progress in reverse-chronological order — newest
 - **OA Ticket Host-Only 隔离**：将致远 OA `ticket` 从共享 `.izpje.com` JWT 剥离至仅限门户可读的 Host-Only HttpOnly Cookie `omni_oa_ticket`，登出接口优先消费该 Cookie 通知 OA `logoutNotify`。
 - **应用级 SSO 开关与实时跳转网关**：`App` 模型新增 `ssoEnabled`（默认 `false`），管理后台增设表单开关与列表标签；新增 `/api/sso/launch?appId=...` 在跳转前实时校验 RBAC 权限并刷新 `token` 的 `aud` 白名单。
 - **接入模板与文档**：升级 `docs/child-app-middleware-template.ts`，新增密钥生成脚本 `scripts/generate_jwt_keys.ts`、接入指南 `docs/018_same_domain_rs256_sso_guide.md` 与离线单元测试 `tests/jwt.test.ts`、`tests/sso.test.ts`。
+- **生产部署与验收**：已推送至 GitHub 并通过 SSH 部署至生产 `/var/www/Omni`，完成独立 RS256 密钥生成、`prisma db push`、线上 7/7 测试、生产构建及 `pm2 restart Omni --update-env`；首页、`/.well-known/jwks.json` 与 `/api/sso/public-key` 均验证返回 `HTTP 200`。
 - 详见主题笔记：`cairn/same_domain_rs256_sso.md`。
 
 ## 2026-08-21 · 应用卡片副标题扩展、慢速柔和呼吸绿点、部门标签内嵌与精炼底部
