@@ -2,6 +2,13 @@
 
 This file records substantive progress in reverse-chronological order — newest entry at the top, right below this line. Keep each entry short — summary and pointer only; conclusions settle into `cairn/<topic>.md`.
 
+## 2026-12-03 · 修复 /api/sso/launch 绕过 Proxy 导致报 403 的鉴权缺陷
+- **根因**：`proxy.ts` 的 `config.matcher` 原先排除了整个 `api/sso` 前缀，导致 `/api/sso/launch` 请求未经过 Proxy 注入 `x-user-id`，接口内默认降级为 `guest`，对非全员可见应用直接返回 `403`。
+- **修复与纵深防御**：
+  - 将 `proxy.ts` 的排除规则精确收敛为 `api/sso/seeyon|api/sso/public-key`，正常放行 `/api/sso/launch`；
+  - 在 `lib/sso.ts` 新增 `resolveLoginNameFromToken`，并在 `app/api/sso/launch/route.ts` 中直接读取 `token` Cookie 实时验签解析当前登录名，彻底摆脱对上游 `x-user-id` 请求头的依赖并防止头伪造。
+- **验证**：`tests/sso.test.ts` 新增 `resolveLoginNameFromToken` 单元测试（8/8 通过），`tsc --noEmit` 与 `pnpm build` 均通过。
+
 ## 2026-12-03 · 同域 SSO 升级 RS256 非对称公钥验签与应用级 Cookie 开关
 - **RS256 非对称签名与公钥发布**：新增 `lib/jwt.ts`、`app/.well-known/jwks.json/route.ts` 与 `app/api/sso/public-key/route.ts`，全面替代旧 HS256 共享密钥。
 - **OA Ticket Host-Only 隔离**：将致远 OA `ticket` 从共享 `.izpje.com` JWT 剥离至仅限门户可读的 Host-Only HttpOnly Cookie `omni_oa_ticket`，登出接口优先消费该 Cookie 通知 OA `logoutNotify`。
