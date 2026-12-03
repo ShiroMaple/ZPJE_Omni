@@ -28,6 +28,7 @@ export async function PUT(
       sortOrder,
       mainDeptId,
       visibleToAll,
+      ssoEnabled,
       roleIds,
       deptIds
     } = body;
@@ -67,6 +68,7 @@ export async function PUT(
           sortOrder: sortOrder !== undefined ? Number(sortOrder) : app.sortOrder,
           mainDeptId: mainDeptId !== undefined ? (mainDeptId || null) : app.mainDeptId,
           visibleToAll: visibleToAll !== undefined ? !!visibleToAll : app.visibleToAll,
+          ssoEnabled: ssoEnabled !== undefined ? Boolean(ssoEnabled) : app.ssoEnabled,
           rolePermissions: {
             create: (roleIds || []).map((roleId: string) => ({ roleId }))
           },

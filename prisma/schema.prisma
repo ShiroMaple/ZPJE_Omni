@@ -30,6 +30,7 @@ model App {
   mainDept      Department? @relation(fields: [mainDeptId], references: [id], onDelete: SetNull)
 
   visibleToAll  Boolean @default(true)
+  ssoEnabled    Boolean @default(false) // 是否允许同域 SSO Cookie 鉴权（默认关闭）
 
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt

@@ -154,6 +154,7 @@ export default async function Page() {
     color: app.color,
     isMaintenance: app.isMaintenance,
     healthStatus: app.healthStatus,
+    ssoEnabled: app.ssoEnabled,
     mainDeptId: app.mainDeptId,
     mainDept: app.mainDept ? { id: app.mainDept.id, name: app.mainDept.name } : null,
   }));

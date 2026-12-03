@@ -1,26 +1,72 @@
 // docs/child-app-middleware-template.ts
 /**
- * OMNI SSO Integration Template for Child Applications
+ * OMNI RS256 SSO Integration Template for Child Applications
  * Compatible with Next.js 12-15 (Middleware convention) and Next.js 16+ (Proxy convention)
- * 
- * Instructions:
- * 1. Determine your Next.js major version:
- *    - For Next.js 12 - 15: Save this file as `middleware.ts` in your project root.
- *    - For Next.js 16+: Save this file as `proxy.ts` in your project root.
- * 2. Ensure `jose` is installed in your child application: `pnpm add jose` or `npm install jose`.
- * 3. Configure the environment variables:
- *    - `SHARED_JWT_SECRET`: Must match the exact key configured in the Omni Portal.
- *    - `OMNI_PORTAL_URL`: The domain of the Omni Portal (defaults to https://omni.izpje.com).
+ *
+ * 使用步骤：
+ * 1. 根据 Next.js 版本放置文件：
+ *    - Next.js 12 - 15: 保存为项目根目录 `middleware.ts`
+ *    - Next.js 16+: 保存为项目根目录 `proxy.ts`
+ * 2. 安装依赖：`pnpm add jose` 或 `npm install jose`
+ * 3. 配置环境变量：
+ *    - `OMNI_APP_KEY`: 本应用在 Omni 管理后台注册的唯一标识（Key），用于校验 JWT `aud` 白名单
+ *    - `OMNI_PORTAL_URL`: Omni 门户地址（默认 https://omni.izpje.com）
+ *    - `OMNI_JWT_PUBLIC_KEY`（可选）: 若内网无法访问 JWKS，可直接配置静态 SPKI PEM 公钥离线验签
  */
 
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
-import { jwtVerify } from 'jose';
+import { createRemoteJWKSet, importSPKI, jwtVerify, type JWTPayload } from 'jose';
 
-// Implementation logic shared by both middleware and proxy conventions
+let cachedRemoteJwks: ReturnType<typeof createRemoteJWKSet> | null = null;
+let cachedStaticKey: Awaited<ReturnType<typeof importSPKI>> | null = null;
+let cachedStaticPem = '';
+
+function normalizePublicPem(raw: string): string {
+  return raw.trim().replace(/^['"]|['"]$/g, '').replace(/\\r\\n|\\n/g, '\n');
+}
+
+async function verifyTokenWithOmniPublicKey(
+  token: string,
+  portalUrl: string,
+  appKey: string
+): Promise<JWTPayload> {
+  const staticPemRaw = process.env.OMNI_JWT_PUBLIC_KEY;
+  if (staticPemRaw && staticPemRaw.trim()) {
+    const normalized = normalizePublicPem(staticPemRaw);
+    if (!cachedStaticKey || cachedStaticPem !== normalized) {
+      cachedStaticKey = await importSPKI(normalized, 'RS256');
+      cachedStaticPem = normalized;
+    }
+    const { payload } = await jwtVerify(token, cachedStaticKey, {
+      algorithms: ['RS256'],
+      issuer: 'omni',
+      audience: appKey,
+    });
+    return payload;
+  }
+
+  if (!cachedRemoteJwks) {
+    cachedRemoteJwks = createRemoteJWKSet(new URL('/.well-known/jwks.json', portalUrl));
+  }
+
+  const { payload } = await jwtVerify(token, cachedRemoteJwks, {
+    algorithms: ['RS256'],
+    issuer: 'omni',
+    audience: appKey,
+  });
+  return payload;
+}
+
 async function verifyAndHandleRequest(request: NextRequest) {
   const tokenCookie = request.cookies.get('token');
   const portalUrl = process.env.OMNI_PORTAL_URL || 'https://omni.izpje.com';
+  const appKey = process.env.OMNI_APP_KEY;
+
+  if (!appKey) {
+    console.error('OMNI_APP_KEY is required to verify SSO audience.');
+    return NextResponse.json({ error: 'Child app SSO misconfigured.' }, { status: 500 });
+  }
 
   if (!tokenCookie?.value) {
     console.warn('SSO token cookie not found. Redirecting to Omni portal for login.');
@@ -28,28 +74,24 @@ async function verifyAndHandleRequest(request: NextRequest) {
   }
 
   try {
-    const secretKey = process.env.SHARED_JWT_SECRET;
-    if (!secretKey || secretKey.length < 32) {
-      console.error('SHARED_JWT_SECRET is missing or too short in child app.');
-      // Proceed to login portal due to configuration error
-      return NextResponse.redirect(new URL(portalUrl, request.url));
+    const payload = await verifyTokenWithOmniPublicKey(tokenCookie.value, portalUrl, appKey);
+
+    if (typeof payload.loginName !== 'string' || !payload.loginName.trim()) {
+      throw new Error('Invalid JWT payload: missing loginName.');
     }
 
-    const secret = new TextEncoder().encode(secretKey);
-    
-    // Verify the JWT token signature and expiration
-    const { payload } = await jwtVerify(tokenCookie.value, secret, {
-      issuer: 'omni',
-    });
+    const userName = typeof payload.name === 'string' ? payload.name : payload.loginName;
+    const deptId = typeof payload.deptId === 'string' ? payload.deptId : '';
+    const deptName = typeof payload.deptName === 'string' ? payload.deptName : '';
+    const roles = Array.isArray(payload.roles) ? payload.roles.join(',') : '';
 
-    // Check if valid payload exists with loginName
-    if (!payload || typeof payload.loginName !== 'string') {
-      throw new Error('Invalid JWT payload contents.');
-    }
-
-    // Token is valid. Inject user info to headers for the child app to consume:
+    // 注入上游请求头供服务端组件/Route Handler 读取（中文属性需 encodeURIComponent）
     const requestHeaders = new Headers(request.headers);
     requestHeaders.set('x-user-id', payload.loginName);
+    requestHeaders.set('x-user-name', encodeURIComponent(userName));
+    requestHeaders.set('x-user-dept-id', deptId);
+    requestHeaders.set('x-user-dept-name', encodeURIComponent(deptName));
+    requestHeaders.set('x-user-roles', roles);
 
     return NextResponse.next({
       request: {
@@ -57,12 +99,8 @@ async function verifyAndHandleRequest(request: NextRequest) {
       },
     });
   } catch (err) {
-    console.warn('SSO JWT verification failed in child app. Redirecting to login. Error:', err);
-    
-    // Clear invalid token cookie and redirect back to Omni portal
-    const response = NextResponse.redirect(new URL(portalUrl, request.url));
-    response.cookies.delete('token');
-    return response;
+    console.warn('RS256 SSO JWT verification failed in child app:', err);
+    return NextResponse.redirect(new URL(portalUrl, request.url));
   }
 }
 
@@ -71,21 +109,13 @@ export async function proxy(request: NextRequest) {
   return verifyAndHandleRequest(request);
 }
 
-// Next.js 12-15 Middleware convention (fallback for older Next.js projects)
+// Next.js 12-15 Middleware convention
 export async function middleware(request: NextRequest) {
   return verifyAndHandleRequest(request);
 }
 
-// Config matchers to protect all routes except static assets
 export const config = {
   matcher: [
-    /*
-     * Match all request paths except for:
-     * - _next/static (static files)
-     * - _next/image (image optimization files)
-     * - favicon.ico (favicon file)
-     * - public assets (files with extensions)
-     */
     '/((?!_next/static|_next/image|favicon.ico|public|.*\\..*$).*)',
   ],
 };

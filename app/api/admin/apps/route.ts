@@ -51,6 +51,7 @@ export async function POST(request: NextRequest) {
       sortOrder,
       mainDeptId,
       visibleToAll,
+      ssoEnabled,
       roleIds,
       deptIds
     } = body;
@@ -80,6 +81,7 @@ export async function POST(request: NextRequest) {
         sortOrder: sortOrder !== undefined ? Number(sortOrder) : 0,
         mainDeptId: mainDeptId || null,
         visibleToAll: visibleToAll !== undefined ? !!visibleToAll : true,
+        ssoEnabled: Boolean(ssoEnabled),
         rolePermissions: {
           create: (roleIds || []).map((roleId: string) => ({ roleId }))
         },

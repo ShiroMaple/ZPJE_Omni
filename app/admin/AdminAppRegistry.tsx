@@ -48,7 +48,8 @@ import {
   Monitor,
   Globe,
   Smartphone,
-  Laptop
+  Laptop,
+  KeyRound
 } from 'lucide-react';
 
 interface DBApp {
@@ -68,6 +69,7 @@ interface DBApp {
     name: string;
   } | null;
   visibleToAll: boolean;
+  ssoEnabled: boolean;
   roleIds?: string[];
   deptIds?: string[];
 }
@@ -434,6 +436,7 @@ export default function AdminAppRegistry({
   const [mainDeptId, setMainDeptId] = useState('');
   const [color, setColor] = useState('#10B981');
   const [visibleToAll, setVisibleToAll] = useState(true);
+  const [ssoEnabled, setSsoEnabled] = useState(false);
   const [selectedRoleIds, setSelectedRoleIds] = useState<string[]>([]);
   const [selectedDeptIds, setSelectedDeptIds] = useState<string[]>([]);
   const [deptTreeSearch, setDeptTreeSearch] = useState('');
@@ -697,6 +700,7 @@ export default function AdminAppRegistry({
     setSelectedUnitId(defaultUnit ? defaultUnit.id : '');
 
     setVisibleToAll(true);
+    setSsoEnabled(false);
     setSelectedRoleIds([]);
     setSelectedDeptIds([]);
     setErrorMessage('');
@@ -727,6 +731,7 @@ export default function AdminAppRegistry({
     }
 
     setVisibleToAll(app.visibleToAll);
+    setSsoEnabled(Boolean(app.ssoEnabled));
     setSelectedRoleIds(app.roleIds || []);
     setSelectedDeptIds(app.deptIds || []);
     setErrorMessage('');
@@ -756,6 +761,7 @@ export default function AdminAppRegistry({
         sortOrder,
         mainDeptId: mainDeptId || null,
         visibleToAll,
+        ssoEnabled,
         roleIds: selectedRoleIds,
         deptIds: selectedDeptIds,
       };
@@ -1490,6 +1496,7 @@ export default function AdminAppRegistry({
                         <th className="p-3.5">应用名称 / 唯一键</th>
                         <th className="p-3.5">所属单位与主部门</th>
                         <th className="p-3.5">访问权限策略</th>
+                        <th className="p-3.5 w-24 text-center">SSO 鉴权</th>
                         <th className="p-3.5 w-24 text-center">运行状态</th>
                         <th className="p-3.5 w-20 text-center">排序</th>
                         <th className="p-3.5 w-28 text-right">操作</th>
@@ -1545,6 +1552,17 @@ export default function AdminAppRegistry({
                                     </span>
                                   )}
                                 </div>
+                              )}
+                            </td>
+                            <td className="p-3.5 text-center">
+                              {app.ssoEnabled ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/10 text-blue-600 border border-blue-500/20 dark:text-blue-400">
+                                  <KeyRound className="w-3 h-3" /> 已开启
+                                </span>
+                              ) : (
+                                <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sidebar-hover text-text-sec border border-card-border">
+                                  未开启
+                                </span>
                               )}
                             </td>
                             <td className="p-3.5 text-center">
@@ -2970,6 +2988,36 @@ export default function AdminAppRegistry({
                           ))}
                     </select>
                   </div>
+                </div>
+
+                {/* 同域 SSO 凭据传递开关 */}
+                <div className="border-t border-card-border pt-4 mt-1 flex flex-col gap-2.5">
+                  <div className="flex items-center gap-2">
+                    <KeyRound className="w-4 h-4 text-zpje-accent" />
+                    <span className="font-bold text-title text-sm">同域 SSO 凭据传递 (Cookie)</span>
+                  </div>
+                  <label
+                    className={`flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition-all ${
+                      ssoEnabled
+                        ? 'bg-zpje-accent/10 border-zpje-accent ring-1 ring-zpje-accent'
+                        : 'bg-canvas border-card-border hover:bg-sidebar-hover/40'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={ssoEnabled}
+                      onChange={(e) => setSsoEnabled(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 accent-zpje-accent cursor-pointer"
+                    />
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-xs font-bold text-title">
+                        允许用户通过 Omni 访问该应用时携带 SSO Cookie
+                      </span>
+                      <span className="text-[11px] text-text-sec leading-relaxed">
+                        仅适用于同根域（*.izpje.com）HTTPS 应用。开启后会将该应用唯一键纳入 RS256 签名 Cookie 的授权列表（aud），子应用可通过公钥验签实现免登。
+                      </span>
+                    </div>
+                  </label>
                 </div>
 
                 {/* ========================================================= */}

@@ -202,6 +202,7 @@ export default async function AdminPage() {
     mainDeptId: app.mainDeptId || null,
     mainDept: app.mainDept ? { id: app.mainDept.id, name: app.mainDept.name } : null,
     visibleToAll: app.visibleToAll,
+    ssoEnabled: app.ssoEnabled,
     roleIds: app.rolePermissions.map((rp) => rp.roleId),
     deptIds: app.deptPermissions.map((dp) => dp.departmentId),
   }));

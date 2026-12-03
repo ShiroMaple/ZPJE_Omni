@@ -40,6 +40,7 @@ interface AppConfig {
   color: string;
   tag: string;
   mainDeptId: string | null;
+  ssoEnabled: boolean;
   key: string;
 }
 
@@ -54,6 +55,7 @@ interface DBApp {
   color?: string | null;
   isMaintenance: boolean;
   healthStatus: string;
+  ssoEnabled?: boolean;
   mainDeptId: string | null;
   mainDept?: { id: string; name: string } | null;
 }
@@ -333,6 +335,7 @@ export default function Dashboard({ userId, initialApps, departments, isAdmin, u
       color: app.color || '',
       tag: app.mainDept?.name || '通用应用',
       mainDeptId: app.mainDeptId,
+      ssoEnabled: Boolean(app.ssoEnabled),
       key: app.key,
     };
   });
@@ -396,6 +399,11 @@ export default function Dashboard({ userId, initialApps, departments, isAdmin, u
       setFavoriteIds(favoriteIds);
     }
   };
+
+  const isSsoLaunch = (app: AppConfig) => app.ssoEnabled && userId !== 'guest';
+
+  const getAppTargetUrl = (app: AppConfig) =>
+    isSsoLaunch(app) ? `/api/sso/launch?appId=${encodeURIComponent(app.id)}` : app.url;
 
   const recordAccess = async (appId: string) => {
     try {
@@ -502,8 +510,10 @@ export default function Dashboard({ userId, initialApps, departments, isAdmin, u
       if (app.status === 'maintenance' || app.status === 'offline') {
         setActiveAlertApp(app);
       } else {
-        recordAccess(app.id);
-        window.open(app.url, '_blank', 'noopener,noreferrer');
+        if (!isSsoLaunch(app)) {
+          recordAccess(app.id);
+        }
+        window.open(getAppTargetUrl(app), '_blank', 'noopener,noreferrer');
       }
     } else if (item.type === 'action' && item.action) {
       item.action();
@@ -536,14 +546,14 @@ export default function Dashboard({ userId, initialApps, departments, isAdmin, u
     return (
       <a
         key={`${app.id}-${isFavoriteSection ? 'fav' : 'main'}`}
-        href={app.url}
+        href={getAppTargetUrl(app)}
         target="_blank"
         rel="noopener noreferrer"
         onClick={(e) => {
           if (isMaintenanceMode || isOffline) {
             e.preventDefault();
             setActiveAlertApp(app);
-          } else {
+          } else if (!isSsoLaunch(app)) {
             recordAccess(app.id);
           }
         }}
@@ -1127,11 +1137,13 @@ export default function Dashboard({ userId, initialApps, departments, isAdmin, u
                     取消
                   </button>
                   <a
-                    href={activeAlertApp.url}
+                    href={getAppTargetUrl(activeAlertApp)}
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={() => {
-                      recordAccess(activeAlertApp.id);
+                      if (!isSsoLaunch(activeAlertApp)) {
+                        recordAccess(activeAlertApp.id);
+                      }
                       setActiveAlertApp(null);
                     }}
                     className="px-4 py-2 rounded-full bg-title text-card-surface hover:opacity-90 transition-colors text-xs font-bold flex items-center gap-1"
