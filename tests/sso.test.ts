@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { verifyOaTicketToken, verifySsoToken } from '../lib/jwt';
+import { signSsoToken, verifyOaTicketToken, verifySsoToken } from '../lib/jwt';
 
 process.env.DATABASE_URL ??= 'mysql://test:test@127.0.0.1:3306/omni_test';
 
@@ -11,6 +11,7 @@ import {
   SSO_TOKEN_COOKIE,
   clearSsoAuthCookies,
   filterAuthorizedSsoAppKeys,
+  resolveLoginNameFromToken,
   setSsoAuthCookies,
   type AccessControlledApp,
   type CookieOptionsInput,
@@ -137,4 +138,26 @@ test('setSsoAuthCookies isolates OA ticket to Host-Only cookie and clears all co
   assert.equal(store.records.get(SESSION_ACTIVE_COOKIE)?.options?.maxAge, 0);
   assert.equal(store.records.get(OA_TICKET_COOKIE)?.options?.maxAge, 0);
   assert.equal(store.records.get(OA_TICKET_COOKIE)?.options?.domain, undefined);
+});
+
+test('resolveLoginNameFromToken returns loginName for valid token and guest for missing or invalid token', async () => {
+  const validToken = await signSsoToken(
+    {
+      loginName: 'gaoft',
+      name: '高飞腾',
+      deptId: 'dept-it',
+      deptName: '信息化部',
+      roles: ['admin'],
+      allowedAppKeys: ['attendance'],
+    },
+    { privateKeyPem: TEST_PRIVATE_PEM, publicKeyPem: TEST_PUBLIC_PEM }
+  );
+
+  const verifyWithTestKey = (token: string, opts?: { audience?: string }) =>
+    verifySsoToken(token, { publicKeyPem: TEST_PUBLIC_PEM, audience: opts?.audience });
+
+  assert.equal(await resolveLoginNameFromToken(validToken, verifyWithTestKey), 'gaoft');
+  assert.equal(await resolveLoginNameFromToken(undefined, verifyWithTestKey), 'guest');
+  assert.equal(await resolveLoginNameFromToken('  ', verifyWithTestKey), 'guest');
+  assert.equal(await resolveLoginNameFromToken(`${validToken}tampered`, verifyWithTestKey), 'guest');
 });

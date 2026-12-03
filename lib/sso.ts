@@ -3,6 +3,7 @@ import {
   resolveCookieDomain,
   signOaTicketToken,
   signSsoToken,
+  verifySsoToken,
   type KeyOptions,
   type SsoClaimsInput,
 } from './jwt';
@@ -79,6 +80,22 @@ export function filterAuthorizedSsoAppKeys(
     .filter((key): key is string => Boolean(key));
 
   return Array.from(new Set(keys));
+}
+
+export async function resolveLoginNameFromToken(
+  token: string | undefined,
+  verifyFn: typeof verifySsoToken = verifySsoToken
+): Promise<string> {
+  if (!token || !token.trim()) {
+    return 'guest';
+  }
+  try {
+    const payload = await verifyFn(token, { audience: 'omni' });
+    return payload.loginName;
+  } catch (err) {
+    console.debug('Failed to verify SSO token cookie, falling back to guest.', err);
+    return 'guest';
+  }
 }
 
 export function isPrivilegeAdmin(loginName: string, adminType?: string | null): boolean {

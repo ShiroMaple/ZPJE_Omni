@@ -4,9 +4,11 @@ import { prisma } from '@/lib/prisma';
 import { recordSystemLog } from '@/lib/audit';
 import { validateLaunchUrl } from '@/lib/jwt';
 import {
+  SSO_TOKEN_COOKIE,
   buildSsoClaimsForUser,
   buildUserAccessContext,
   canAccessApp,
+  resolveLoginNameFromToken,
   setSsoAuthCookies,
 } from '@/lib/sso';
 
@@ -39,7 +41,8 @@ export async function GET(request: NextRequest) {
   }
 
   const headersList = await headers();
-  const loginName = headersList.get('x-user-id') || 'guest';
+  const tokenCookie = request.cookies.get(SSO_TOKEN_COOKIE)?.value;
+  const loginName = await resolveLoginNameFromToken(tokenCookie);
   const { context } = await buildUserAccessContext(loginName);
 
   if (!canAccessApp(app, context)) {

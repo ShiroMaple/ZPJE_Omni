@@ -31,6 +31,6 @@ export async function proxy(request: NextRequest) {
 // Ensure proxy runs on all paths except static assets, SSO endpoints, and well-known JWKS
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|public|api/sso|\\.well-known|.*\\..*$).*)',
+    '/((?!_next/static|_next/image|favicon.ico|public|api/sso/seeyon|api/sso/public-key|\\.well-known|.*\\..*$).*)',
   ],
 };
