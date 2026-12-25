@@ -1,134 +1,146 @@
 // app/api/sso/seeyon/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { recordSystemLog } from '@/lib/audit';
+import {
+  SeeyonTicketCoordinator,
+  buildLoginTrampolineHtml,
+  isValidSeeyonTicket,
+  parseSeeyonTicket,
+  resolveSafeAppOrigin,
+  resolveSsoStage,
+} from '@/lib/seeyon-sso';
 import { buildSsoClaimsForUser, setSsoAuthCookies } from '@/lib/sso';
 
-// Global cache for verified tickets to handle the two-step Seeyon CIP portal authentication handshake:
-// 1. OA Server requests SSO接口 with ?ticket=XXX -> We verify and cache it -> return "SSOOK"
-// 2. User Browser is redirected to PC登录地址 with ?ticket=XXX -> We retrieve the cached user -> log in and redirect to "/"
-interface CachedTicket {
-  loginName: string;
-  createdAt: number;
-}
+export const runtime = 'nodejs';
 
-const globalForTickets = global as unknown as {
-  verifiedTickets?: Map<string, CachedTicket>;
+const NO_STORE_HEADERS = {
+  'Cache-Control': 'private, no-store, no-cache, must-revalidate',
+  'Referrer-Policy': 'no-referrer',
 };
 
-const verifiedTickets = globalForTickets.verifiedTickets ?? new Map<string, CachedTicket>();
-if (process.env.NODE_ENV !== 'production') {
-  globalForTickets.verifiedTickets = verifiedTickets;
+const globalForSeeyon = globalThis as typeof globalThis & {
+  __omniSeeyonCoordinator?: SeeyonTicketCoordinator;
+};
+
+function logSsoEvent(event: string, ref: string, httpStatus?: number): void {
+  console.info('[seeyon]', { event, ref, httpStatus });
 }
 
-function purgeExpiredTickets(now: number): void {
-  for (const [key, value] of verifiedTickets.entries()) {
-    if (now - value.createdAt > 60000) {
-      verifiedTickets.delete(key);
-    }
+function getCoordinator(): SeeyonTicketCoordinator {
+  if (!globalForSeeyon.__omniSeeyonCoordinator) {
+    globalForSeeyon.__omniSeeyonCoordinator = new SeeyonTicketCoordinator({
+      oaOrigin: process.env.SEEYON_OA_HOST || 'https://oa.izpje.com',
+      onLog: logSsoEvent,
+    });
   }
+  return globalForSeeyon.__omniSeeyonCoordinator;
 }
 
-async function verifyTicketWithSeeyon(ticket: string): Promise<string | null> {
-  const seeyonHost = process.env.SEEYON_OA_HOST || 'https://oa.izpje.com';
-  const verifyUrl = `${seeyonHost}/seeyon/thirdpartyController.do?ticket=${ticket}`;
-
-  const response = await fetch(verifyUrl, {
-    method: 'GET',
-    headers: { Accept: 'application/json, text/plain, */*' },
-    cache: 'no-store',
+function handshakeResponse(ok: boolean): NextResponse {
+  return new NextResponse(ok ? 'SSOOK' : 'SSOLogoutError', {
+    status: 200,
+    headers: {
+      ...NO_STORE_HEADERS,
+      'Content-Type': 'text/plain; charset=utf-8',
+    },
   });
+}
 
-  if (!response.ok) {
-    return null;
-  }
+function redirectResponse(path: '/' | '/login-failed', appOrigin: string, status: 302 | 303): NextResponse {
+  return NextResponse.redirect(new URL(path, appOrigin), {
+    status,
+    headers: NO_STORE_HEADERS,
+  });
+}
 
-  const headerUser = response.headers.get('LoginName') || response.headers.get('loginname');
-  if (headerUser) {
-    return headerUser;
-  }
-
-  const bodyText = await response.text();
+async function readTicketFromPost(request: NextRequest): Promise<string | null> {
+  const contentType = request.headers.get('content-type') || '';
   try {
-    const bodyJson = JSON.parse(bodyText);
-    return (
-      bodyJson.loginName ||
-      bodyJson.loginname ||
-      bodyJson.username ||
-      bodyJson.userId ||
-      bodyJson.data?.loginName ||
-      bodyJson.data?.loginname ||
-      null
-    );
-  } catch {
-    const trimmed = bodyText.trim();
-    if (trimmed && !trimmed.includes('<') && trimmed.length < 50) {
-      return trimmed;
+    if (contentType.includes('application/json')) {
+      const body = (await request.json()) as Record<string, unknown>;
+      return typeof body.ticket === 'string' ? body.ticket : null;
     }
-    const match =
-      trimmed.match(/<loginName>(.*?)<\/loginName>/i) ||
-      trimmed.match(/<loginname>(.*?)<\/loginname>/i);
-    return match?.[1]?.trim() || null;
+    const formData = await request.formData();
+    const raw = formData.get('ticket');
+    return typeof raw === 'string' ? raw : null;
+  } catch (err) {
+    console.warn('[seeyon] Failed to parse POST body for ticket:', err);
+    return null;
   }
 }
 
 export async function GET(request: NextRequest) {
-  const { searchParams } = new URL(request.url);
-  const ticket = searchParams.get('ticket');
+  const query = new URL(request.url).searchParams;
+  const explicitStages = query.getAll('stage');
+  const stage = resolveSsoStage(query, request.headers);
+  const appOrigin = resolveSafeAppOrigin(request.headers);
 
-  if (!ticket) {
-    return NextResponse.json({ error: 'Missing SSO ticket parameter.' }, { status: 400 });
-  }
-
-  purgeExpiredTickets(Date.now());
-
-  const hostHeader = request.headers.get('x-forwarded-host') || request.headers.get('host');
-  const protoHeader = request.headers.get('x-forwarded-proto') || 'https';
-  const redirectBase = hostHeader ? `${protoHeader}://${hostHeader}` : request.url;
-
-  // Step 2: Browser Redirect
-  let cached = verifiedTickets.get(ticket);
-  if (!cached && process.env.NODE_ENV !== 'production' && ticket === 'dev-zadmin') {
-    cached = { loginName: 'zadmin', createdAt: Date.now() };
-  }
-
-  if (cached) {
-    const { loginName } = cached;
-    verifiedTickets.delete(ticket);
-
-    try {
-      const claims = await buildSsoClaimsForUser(loginName);
-      const response = NextResponse.redirect(new URL('/', redirectBase));
-      await setSsoAuthCookies(response.cookies, claims, hostHeader, ticket);
-
-      console.info(`SSO verified successfully from cache for user: ${loginName}. Redirecting to homepage.`);
-      await recordSystemLog(loginName, 'SSO_LOGIN', '致远 OA 单点登录成功');
-      return response;
-    } catch (err) {
-      console.error('Error generating RS256 JWT or setting SSO cookies:', err);
-      return NextResponse.redirect(new URL('/login-failed', redirectBase));
-    }
-  }
-
-  // Step 1: Server-to-Server Handshake
-  let loginName: string | null = null;
-  try {
-    loginName = await verifyTicketWithSeeyon(ticket);
-  } catch (error) {
-    console.error('Error verifying Seeyon OA SSO ticket:', error);
-  }
-
-  if (!loginName) {
-    console.warn(`SSO ticket verification failed for ticket: ${ticket}. Returning SSOLogoutError.`);
-    return new NextResponse('SSOLogoutError', {
-      status: 200,
-      headers: { 'Content-Type': 'text/plain' },
+  if (stage === 'invalid') {
+    logSsoEvent('INVALID_STAGE', '-');
+    return new NextResponse('Invalid SSO stage parameter.', {
+      status: 400,
+      headers: { ...NO_STORE_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' },
     });
   }
 
-  verifiedTickets.set(ticket, { loginName, createdAt: Date.now() });
-  console.info(`SSO ticket ${ticket} verified successfully for user ${loginName}. Returning SSOOK.`);
-  return new NextResponse('SSOOK', {
+  const ticket = parseSeeyonTicket(query);
+  if (!ticket) {
+    logSsoEvent('INVALID_TICKET', '-');
+    if (explicitStages.length === 0) {
+      return NextResponse.json(
+        { error: 'Missing SSO ticket parameter.' },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
+    }
+    return stage === 'handshake'
+      ? handshakeResponse(false)
+      : redirectResponse('/login-failed', appOrigin, 302);
+  }
+
+  const coordinator = getCoordinator();
+  if (stage === 'handshake') {
+    const ok = await coordinator.handshake(ticket);
+    return handshakeResponse(ok);
+  }
+
+  // GET 仅返回轻量自动提交跳板页，避免云安全扫描器预检提前消耗 OA 一次性票据
+  logSsoEvent('LOGIN_TRAMPOLINE', coordinator.ticketRef(ticket));
+  return new NextResponse(buildLoginTrampolineHtml(ticket), {
     status: 200,
-    headers: { 'Content-Type': 'text/plain' },
+    headers: {
+      ...NO_STORE_HEADERS,
+      'Content-Type': 'text/html; charset=utf-8',
+      'X-Frame-Options': 'DENY',
+    },
   });
+}
+
+export async function POST(request: NextRequest) {
+  const appOrigin = resolveSafeAppOrigin(request.headers);
+  const rawTicket = await readTicketFromPost(request);
+  if (!isValidSeeyonTicket(rawTicket)) {
+    logSsoEvent('LOGIN_INVALID_TICKET', '-');
+    return redirectResponse('/login-failed', appOrigin, 303);
+  }
+
+  const coordinator = getCoordinator();
+  const ref = coordinator.ticketRef(rawTicket);
+  const loginName = await coordinator.consumeForLogin(rawTicket);
+  if (!loginName) {
+    logSsoEvent('LOGIN_VERIFY_FAILED', ref);
+    return redirectResponse('/login-failed', appOrigin, 303);
+  }
+
+  try {
+    const claims = await buildSsoClaimsForUser(loginName);
+    const response = redirectResponse('/', appOrigin, 303);
+    await setSsoAuthCookies(response.cookies, claims, new URL(appOrigin).host, rawTicket);
+    await recordSystemLog(loginName, 'SSO_LOGIN', '致远 OA 单点登录成功');
+    logSsoEvent('LOGIN_OK', ref);
+    return response;
+  } catch (err) {
+    logSsoEvent('LOGIN_FINALIZE_FAILED', ref);
+    console.error('[seeyon] Error finalizing RS256 SSO login:', err);
+    return redirectResponse('/login-failed', appOrigin, 303);
+  }
 }

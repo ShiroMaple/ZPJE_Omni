@@ -38,7 +38,7 @@ export default function LoginFailedPage() {
           </div>
           <div className="flex items-start gap-2">
             <span className="text-red-400">•</span>
-            <span>系统安全密钥 SHARED_JWT_SECRET 配置有误。</span>
+            <span>系统单点登录密钥（JWT_PRIVATE_KEY / JWT_PUBLIC_KEY）配置异常。</span>
           </div>
         </div>
 
