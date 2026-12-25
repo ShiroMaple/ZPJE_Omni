@@ -2,6 +2,12 @@
 
 This file records substantive progress in reverse-chronological order — newest entry at the top, right below this line. Keep each entry short — summary and pointer only; conclusions settle into `cairn/<topic>.md`.
 
+## 2026-12-25 · 修复致远 OA 12-18 升级后双票机制与预检抢票导致的 SSO 故障
+- **根因**：12月18日晚 OA 升级将单票复用改为双票独立签发（`Ticket_A` / `Ticket_B`），且 QQ浏览器云端安全节点会提前 `GET` 预检抢票；23日线上临时热改禁止 `stage=login` 回源验票导致 100% `LOGIN_MISS`。
+- **修复**：新增可测试模块 `lib/seeyon-sso.ts` 并重构 `app/api/sso/seeyon/route.ts` 为 **GET 轻量跳板页 + POST 核销签发（303 重定向）**，支持单/双票兼容、并发单飞与 60s 防重放墓碑；同步更新 `app/login-failed/page.tsx` 过期密钥提示文案。
+- **验证**：新增 `tests/seeyon-sso.test.ts`（全量 15/15 单元测试通过），`tsc --noEmit` 与 `pnpm build` 通过；已纳管回 Git 并完成生产部署验收。
+- 详见主题笔记：`cairn/seeyon_sso_dual_ticket_and_antiprefetch.md`。
+
 ## 2026-12-03 · 修复 /api/sso/launch 绕过 Proxy 导致报 403 的鉴权缺陷
 - **根因**：`proxy.ts` 的 `config.matcher` 原先排除了整个 `api/sso` 前缀，导致 `/api/sso/launch` 请求未经过 Proxy 注入 `x-user-id`，接口内默认降级为 `guest`，对非全员可见应用直接返回 `403`。
 - **修复与纵深防御**：
